@@ -161,7 +161,7 @@ function ui(){const s=G.state,b=$("act");
   $("say").textContent=s==="play"?L().uz+", "+L().en+". "+L().how:"";place()}
 function place(){const b=$("act"),v=$("save"),x=wide?W*.065:W*.07,y=wide?Math.min(H-90,H*.5+Math.min(H*.23,190)):H-76;b.style.left=v.style.left=x+"px";b.style.top=y+"px";v.style.top=y+"px";v.style.left=x+b.offsetWidth+10+"px"}
 function resize(){D=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*D;cv.height=H*D;wide=W>H*1.12;
-  R=wide?Math.min(H*.455,W*.31):Math.min(W*.455,H*.3);CX=wide?W-R-Math.max(W*.04,(W*.62-2*R)/2):W/2;CY=wide?H/2:R+Math.max(64,H*.09);weaveCache={};place()}
+  R=wide?Math.min(H*.455,W*.31):Math.max(60,Math.min(W*.455,H*.3,(H-64-Math.max(320,H*.36))/2));CX=wide?W-R-Math.max(W*.04,(W*.62-2*R)/2):W/2;CY=wide?H/2:R+Math.max(64,H*.09);weaveCache={};place()}
 addEventListener("resize",resize);
 
 async function begin(i){initAudio();await ac.resume();setupLevel(i);t0=ac.currentTime+.5;nextK=0;startRev=1;set("play")}
@@ -268,7 +268,7 @@ function frame(){
   requestAnimationFrame(frame);
   const s=G.state,T=performance.now(),age=(T-since)/1000;g.setTransform(D,0,0,D,0,0);
   const l=s==="title"||s==="end"?LV[4]:L();g.fillStyle=weave(l.ground);g.fillRect(0,0,W,H);
-  const tx=wide?W*.065:W*.07,tw=wide?Math.min(CX-R-tx-24,W*.34):W*.86,ty=wide?H*.5-Math.min(H*.2,170):CY+R+Math.max(34,H*.045),big=Math.min(wide?H*.105:W*.104,wide?tw*.19:60),mid=Math.max(16,Math.min(26,wide?tw*.066:W*.05));
+  const tx=wide?W*.065:W*.07,tw=wide?Math.min(CX-R-tx-24,W*.34):W*.86,ty=wide?H*.5-Math.min(H*.2,170):CY+R+Math.max(34,H*.045),big=Math.min(wide?H*.105:W*.104,wide?tw*.19:Math.min(60,H*.07)),mid=Math.max(16,Math.min(26,wide?Math.min(tw*.066,H*.032):Math.min(W*.05,H*.026)));
   if(s==="end"){
     const w=Math.min(W*.9,H*.62/.62),key=[W,H,sewedLast].join();if(endKey!==key){endImg=panel(Math.round(w*D));endKey=key}
     const h=w*.62,y=Math.max(66,H*.09);g.save();g.shadowColor="rgba(0,0,0,.5)";g.shadowBlur=30;g.shadowOffsetY=12;g.drawImage(endImg,(W-w)/2,y,w,h);g.restore();
