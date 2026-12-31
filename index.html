@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Open Stitch</title>
+<meta name="claude:search" content="A browser rhythm game about an unfinished suzani, the wedding embroidery of Uzbekistan. The player taps, clicks or presses Space as a needle crosses pencilled shapes, and each stitch adds a looping note. Five colourful round embroidered cloths, code-drawn art and sound, and a final choice.">
+<meta name="description" content="A rhythm game about an unfinished suzani. Sew on the beat and the cloth learns to sing.">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#1d2340;color:#fff;font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:pointer}
+.bar{position:fixed;top:max(14px,env(safe-area-inset-top));right:16px;display:flex;gap:8px;z-index:2}
+button{font:inherit;font-size:16px;color:inherit;background:rgba(0,0,0,.28);border:1px solid currentColor;border-radius:4px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover{background:rgba(0,0,0,.45)}
+button:focus-visible{outline:3px solid #ffd25e;outline-offset:3px}
+#act{position:fixed;z-index:2;font-size:20px;min-height:54px;padding:0 28px;background:#ffd25e;color:#241a10;border-color:#ffd25e}
+#act:hover{background:#ffe08c}
+#save{position:fixed;z-index:2;min-height:54px}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="An embroidered cloth with a needle turning around it"></canvas>
+<div class="bar"><button id="mute" aria-pressed="false">Mute</button><button id="pause" hidden>Pause</button></div>
+<button id="act">Pick up the needle</button>
+<button id="save" hidden>Save my cloth</button>
+<p class="sr" id="say" aria-live="polite"></p>
+<script>
+"use strict";
+/* The Open Stitch. All art and sound are generated in code. No external assets. */
+const $=id=>document.getElementById(id),cv=$("c"),g=cv.getContext("2d"),TAU=Math.PI*2,N=16;
+const DEMO=new URLSearchParams(location.search).has("demo");
+const CALM=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const rng=s=>()=>((s=Math.imul(s^s>>>15,1|s)+0x6D2B79F5|0,(s^s>>>14)>>>0)/4294967296);
+
+/* ---------- the five cloths ---------- */
+// ring: v voice, s steps, n notes (semitones from D3), k motif, a/b thread colours
+const LV=[
+ {uz:"Bodom",en:"Almond",bpm:84,ground:"#efe3cb",ink:"#33241a",chalk:"#6f7fa8",hand:"#b4232c",
+  intro:["My grandmother left this cloth","unfinished. The pencil lines","are still hers."],how:"Tap or press Space when the needle crosses a pencil shape.",
+  done:["She used to hum while she sewed.","I had forgotten that."],
+  rings:[{v:"dum",s:[0,4,8,12],k:"disc",a:"#b4232c",b:"#1f3d7a"},{v:"dutar",s:[0,3,6,8,11,14],n:[0,7,5,3,5,2],k:"almond",a:"#1f6b4f",b:"#e39a1c"}]},
+ {uz:"Anor",en:"Pomegranate",bpm:90,ground:"#e2a32b",ink:"#3a160d",chalk:"#7d4a12",hand:"#3a160d",
+  intro:["Pomegranates, for a full house.","She drew eleven grandchildren","and made us count the seeds."],how:"Every shape you sew keeps playing. Add to it.",
+  done:["Miss a little and the stitch leans.","She never unpicked those."],
+  rings:[{v:"dum",s:[0,6,8,14],k:"disc",a:"#7a1026",b:"#f4e6c8"},{v:"dutar",s:[0,2,4,8,10,12],n:[0,3,7,8,7,3],k:"pome",a:"#a5162b",b:"#f0d9a0"},{v:"nay",s:[4,7,12,15],n:[12,15,14,10],k:"almond",a:"#0f5a55",b:"#a5162b"}]},
+ {uz:"Oy",en:"Moon",bpm:86,echo:1,ground:"#18244f",ink:"#eee6d2",chalk:"#6e7fb8",hand:"#f4d58a",
+  intro:["The power went out most winters.","She sewed by ear and by hand,","and never pricked a finger."],how:"No pencil lines here. Listen for one turn, then answer.",
+  done:["In the dark, you hear","where the needle is."],
+  rings:[{v:"dum",s:[0,4,8,12],k:"disc",a:"#e8dcc0",b:"#c8413c"},{v:"dutar",s:[0,3,6,8,12],n:[0,5,7,10,7],k:"moon",a:"#f1c75b",b:"#e8dcc0"},{v:"nay",s:[2,4,8,10,14],n:[12,14,15,14,10],k:"star",a:"#7fb6d6",b:"#f1ead8"}]},
+ {uz:"Yulduz",en:"Star",bpm:98,flip:1,ground:"#a3202b",ink:"#fbeed3",chalk:"#e58a7c",hand:"#fbeed3",
+  intro:["My mother learned it left-handed,","sitting across from her,","copying a mirror."],how:"Each new ring turns the other way.",
+  done:["Two women, one cloth,","sewing toward each other."],
+  rings:[{v:"dum",s:[0,3,6,8,11,14],k:"disc",a:"#f3c14b",b:"#1b2a5e"},{v:"dutar",s:[0,2,6,8,10,14],n:[0,7,8,7,5,3],k:"star",a:"#fbeed3",b:"#1b2a5e"},{v:"nay",s:[0,3,4,7,8,12],n:[19,17,15,14,15,12],k:"almond",a:"#12665c",b:"#f3c14b"}]},
+ {uz:"Quyosh",en:"Sun",bpm:104,last:1,ground:"#2a1233",ink:"#fdeccb",chalk:"#93699d",hand:"#ffcf57",
+  intro:["The last cloth. The big sun.","This is where her thread","stops."],how:"Four rings. Take your time.",
+  done:["",""],
+  rings:[{v:"dum",s:[0,3,8,11],k:"disc",a:"#ef5a2a",b:"#ffd25e"},{v:"dutar",s:[0,2,4,6,8,10,12],n:[0,3,7,10,8,7,5],k:"pome",a:"#d42a3c",b:"#ffd25e"},{v:"dutar",s:[1,5,8,9,13],n:[12,15,14,12,10],k:"star",a:"#3aa394",b:"#fdeccb"},{v:"nay",s:[0,4,7,8,12,14],n:[19,22,20,19,15,14],k:"almond",a:"#ffb22e",b:"#d42a3c"}]}
+];
+
+/* ---------- sound ---------- */
+let ac,out,rev,muted=false,noiseBuf;const pluckCache={};
+function initAudio(){
+  if(ac)return;
+  ac=new (window.AudioContext||window.webkitAudioContext)();
+  out=ac.createGain();out.gain.value=muted?0:.8;
+  const lim=ac.createDynamicsCompressor();lim.threshold.value=-14;lim.ratio.value=5;out.connect(lim);lim.connect(ac.destination);
+  G.tap=lim;
+  noiseBuf=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=noiseBuf.getChannelData(0),r=rng(7);for(let i=0;i<d.length;i++)d[i]=r()*2-1;
+  rev=ac.createConvolver();const ir=ac.createBuffer(2,ac.sampleRate*2.2,ac.sampleRate);
+  for(let c=0;c<2;c++){const x=ir.getChannelData(c),q=rng(11+c);for(let i=0;i<x.length;i++)x[i]=(q()*2-1)*Math.pow(1-i/x.length,3.2)}
+  rev.buffer=ir;const rg=ac.createGain();rg.gain.value=.22;rev.connect(rg);rg.connect(out);
+}
+const hz=n=>146.83*Math.pow(2,n/12);
+function env(t,peak,a,d){const e=ac.createGain();e.gain.setValueAtTime(.0001,t);e.gain.exponentialRampToValueAtTime(peak,t+a);e.gain.exponentialRampToValueAtTime(.0001,t+a+d);e.connect(out);e.connect(rev);return e}
+function pluck(n){ // Karplus-Strong string, rendered once per pitch
+  if(pluckCache[n])return pluckCache[n];
+  const sr=ac.sampleRate,L=Math.floor(sr*1.6),b=ac.createBuffer(1,L,sr),d=b.getChannelData(0),P=Math.round(sr/hz(n)),r=rng(n+40);
+  let p=0;for(let i=0;i<P;i++){p=.55*p+.45*(r()*2-1);d[i]=p*1.6}
+  for(let i=P;i<L;i++)d[i]=.9962*(.5*d[i-P]+.5*d[Math.max(0,i-P-1)]);
+  for(let i=0;i<400;i++)d[L-1-i]*=i/400;
+  return pluckCache[n]=b;
+}
+function noise(t,f,q,peak,dur){const s=ac.createBufferSource();s.buffer=noiseBuf;const b=ac.createBiquadFilter();b.type="bandpass";b.frequency.value=f;b.Q.value=q;s.connect(b);b.connect(env(t,peak,.002,dur));s.start(t,(t*7.3)%.6);s.stop(t+dur+.05)}
+function play(v,n,t,vol=1){
+  t=Math.max(t,ac.currentTime);
+  if(v==="dum"){const o=ac.createOscillator();o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(72,t+.09);o.connect(env(t,.75*vol,.003,.32));o.start(t);o.stop(t+.45);noise(t,900,.8,.16*vol,.05)}
+  else if(v==="tak"){noise(t,2600,1.6,.3*vol,.06);noise(t,6200,3,.09*vol,.12)}
+  else if(v==="dutar"){for(const [c,x] of [[0,1],[1,.6]]){const s=ac.createBufferSource();s.buffer=pluck(n);s.detune.value=c*7;const e=ac.createGain();e.gain.value=.5*vol*x;s.connect(e);e.connect(out);e.connect(rev);s.start(t+c*.012)}}
+  else if(v==="nay"){const o=ac.createOscillator(),o2=ac.createOscillator(),l=ac.createOscillator(),lg=ac.createGain(),e=env(t,.15*vol,.06,.75),h=ac.createGain();
+    o.type="sine";o2.type="triangle";o.frequency.value=hz(n);o2.frequency.value=hz(n)*2;h.gain.value=.22;l.frequency.value=5.2;lg.gain.setValueAtTime(0,t);lg.gain.linearRampToValueAtTime(6,t+.4);l.connect(lg);lg.connect(o.frequency);
+    o.connect(e);o2.connect(h);h.connect(e);[o,o2,l].forEach(x=>{x.start(t);x.stop(t+.9)});noise(t,hz(n)*3,2,.05*vol,.18)}
+  else if(v==="thud"){const o=ac.createOscillator();o.type="triangle";o.frequency.setValueAtTime(96,t);o.frequency.exponentialRampToValueAtTime(55,t+.1);o.connect(env(t,.25,.003,.12));o.start(t);o.stop(t+.2)}
+  else if(v==="snap"){noise(t,3800,1,.4,.09);play("thud",0,t+.05)}
+}
+function drone(t,dur,level){for(const [n,p] of [[-12,.07],[-5,.045],[0,.03]]){const o=ac.createOscillator();o.type=n?"triangle":"sine";o.frequency.value=hz(n);const e=ac.createGain();e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(p*level,t+dur*.4);e.gain.linearRampToValueAtTime(0,t+dur*1.25);o.connect(e);e.connect(out);e.connect(rev);o.start(t);o.stop(t+dur*1.3)}}
+
+/* ---------- embroidery ---------- */
+const shade=(hex,k)=>{const v=parseInt(hex.slice(1),16),f=c=>Math.max(0,Math.min(255,Math.round(c*k)));return`rgb(${f(v>>16)},${f(v>>8&255)},${f(v&255)})`};
+const outer={disc:()=>.34,star:a=>.24+.24*Math.pow(Math.abs(Math.cos(a*4)),1.6),pome:a=>.4-.05*Math.cos(a*2)};
+function strokes(k,seed){ // list of threads: x1,y1,x2,y2,colour index,shade. Unit motif centred on 0,0; -y points outward
+  const r=rng(seed*97+13),L=[],sh=()=>.84+r()*.3;
+  if(k==="almond"){
+    const W=t=>.3*Math.pow(Math.sin(Math.PI*Math.min(1,t)),.75)*(1.15-.35*t);
+    for(let i=0;i<=34;i++){const t=.02+.96*i/34,w=W(t),bend=.12*Math.sin(t*2.6),y=.56-t*1.12;L.push([bend-w,y+.05,bend+w,y-.05,0,sh()])}
+    for(let i=0;i<=16;i++){const t=.24+.46*i/16,w=W(t)*.42,bend=.12*Math.sin(t*2.6),y=.56-t*1.12;L.push([bend-w,y-.03,bend+w,y+.03,1,sh()])}
+  }else if(k==="moon"){
+    for(let i=0;i<=46;i++){const a=.62+(TAU-1.24)*i/46,x=Math.cos(a),y=Math.sin(a),t=Math.sin(Math.PI*i/46);L.push([x*.46,y*.46,x*(.46-.3*t),y*(.46-.3*t),0,sh()])}
+    for(let i=0;i<14;i++){const a=TAU*i/14;L.push([.2,0,.2+.11*Math.cos(a),.11*Math.sin(a),1,sh()])}
+  }else{
+    const n=k==="disc"?40:64,f=outer[k];
+    for(let i=0;i<n;i++){const a=TAU*i/n,o=f(a),q=.16;L.push([Math.cos(a)*o,Math.sin(a)*o,Math.cos(a+.1)*q,Math.sin(a+.1)*q,0,sh()])}
+    for(let i=0;i<22;i++){const a=TAU*i/22;L.push([Math.cos(a)*.18,Math.sin(a)*.18,Math.cos(a+.6)*.02,Math.sin(a+.6)*.02,1,sh()])}
+    if(k==="pome")for(let i=-3;i<=3;i++)L.push([i*.035,-.4,i*.085,-.58,0,sh()]);
+  }
+  return L;
+}
+const SK={};const getS=(k,s)=>SK[k+s]||(SK[k+s]=strokes(k,s));
+function motif(c,k,seed,size,a,b,p){
+  const L=getS(k,seed%5),n=Math.ceil(L.length*p);c.lineCap="round";
+  for(let i=0;i<n;i++){const s=L[i],w=size*(k==="almond"?.045:.05);
+    c.strokeStyle="rgba(0,0,0,.2)";c.lineWidth=w;c.beginPath();c.moveTo(s[0]*size+w*.3,s[1]*size+w*.4);c.lineTo(s[2]*size+w*.3,s[3]*size+w*.4);c.stroke();
+    c.strokeStyle=shade(s[4]?b:a,s[5]);c.beginPath();c.moveTo(s[0]*size,s[1]*size);c.lineTo(s[2]*size,s[3]*size);c.stroke()}
+}
+function outline(c,k,size){
+  c.beginPath();
+  if(k==="almond"){for(let i=0;i<=40;i++){const s=i<=20?1:-1,t=i<=20?i/20:2-i/20,w=.32*Math.pow(Math.sin(Math.PI*t),.75)*(1.15-.35*t)+.01;c.lineTo((.12*Math.sin(t*2.6)+s*w)*size,(.58-t*1.16)*size)}}
+  else if(k==="moon"){c.arc(0,0,.48*size,.6,TAU-.6);c.quadraticCurveTo(-.24*size,0,.48*Math.cos(.6)*size,.48*Math.sin(.6)*size)}
+  else for(let i=0;i<=64;i++){const a=TAU*i/64,o=outer[k](a)+.02;c.lineTo(Math.cos(a)*o*size,Math.sin(a)*o*size)}
+  c.stroke();
+}
+const spriteCache={};
+function sprite(r,i,size){const px=Math.ceil(size*1.5),key=[r.k,r.a,r.b,i%5,px].join();if(spriteCache[key])return spriteCache[key];
+  const s=document.createElement("canvas");s.width=s.height=px;const c=s.getContext("2d");c.translate(px/2,px/2);motif(c,r.k,i,size,r.a,r.b,1);return spriteCache[key]=s}
+let weaveCache={};
+function weave(col){if(weaveCache[col])return weaveCache[col];const s=document.createElement("canvas");s.width=s.height=240;const c=s.getContext("2d"),r=rng(5);c.fillStyle=col;c.fillRect(0,0,240,240);
+  for(let i=0;i<240;i+=2){c.fillStyle=`rgba(${r()>.5?"255,255,255":"0,0,0"},${r()*.07})`;c.fillRect(0,i,240,1);c.fillStyle=`rgba(${r()>.5?"255,255,255":"0,0,0"},${r()*.07})`;c.fillRect(i,0,1,240)}
+  for(let i=0;i<70;i++){c.fillStyle=`rgba(0,0,0,${r()*.08})`;c.fillRect(r()*240,r()*240,6+r()*16,1)}
+  return weaveCache[col]=g.createPattern(s,"repeat")}
+
+/* ---------- state ---------- */
+let W=0,H=0,D=1,CX=0,CY=0,R=0,wide=true;
+const G=window.__game={canvas:cv,state:"title",tap:null,get ac(){return ac}};
+let li=0,ring=0,t0=0,sd=.3,nextK=0,startRev=0,thread=1,knots=0,hits=0,clean=0,misses=0,total={h:0,c:0,k:0},cloths=[],fx=[],since=0,openMark=null,sewedLast=false,pausedAt=0,err=0,waitRev=0;
+const L=()=>LV[li];
+function setupLevel(i){li=i;ring=0;thread=1;knots=hits=clean=misses=0;openMark=null;fx=[];
+  cloths[i]=L().rings.map((r,ri)=>r.s.map((s,j)=>({s,n:r.n?r.n[j]:0,i:j+ri*3,on:false,at:0,from:0,lean:0,seen:false})));
+  sd=60/L().bpm/2}
+function dir(ri){return L().flip&&ri%2?-1:1}
+const ringR=(ri,n)=>R*(.3+.62*(ri+.35)/n);
+const motifSize=n=>R*(n>3?.175:n>2?.23:.3);
+const now=()=>ac?ac.currentTime-(ac.outputLatency||ac.baseLatency||0)*.9:0;
+const phase=(t=now())=>(t-t0)/sd;
+function set(s){G.state=s;since=performance.now();ui()}
+function ui(){const s=G.state,b=$("act");
+  b.hidden=!["title","done","end","paused"].includes(s);$("save").hidden=s!=="end"||self!==top; /* framed pages cannot start downloads */$("pause").hidden=!["play","open","bloom"].includes(s);
+  b.textContent={title:"Pick up the needle",done:li<4?"Next cloth":"Continue",end:"Sew it again",paused:"Keep sewing"}[s]||"";
+  document.body.style.color=s==="title"?"#fdeccb":s==="end"?"#fdeccb":L().ink;
+  $("say").textContent=s==="play"?L().uz+", "+L().en+". "+L().how:"";place()}
+function place(){const b=$("act"),v=$("save"),x=wide?W*.065:W*.07,y=wide?Math.min(H-90,H*.5+Math.min(H*.23,190)):H-76;b.style.left=v.style.left=x+"px";b.style.top=y+"px";v.style.top=y+"px";v.style.left=x+b.offsetWidth+10+"px"}
+function resize(){D=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*D;cv.height=H*D;wide=W>H*1.12;
+  R=wide?Math.min(H*.455,W*.31):Math.min(W*.455,H*.3);CX=wide?W-R-Math.max(W*.04,(W*.62-2*R)/2):W/2;CY=wide?H/2:R+Math.max(64,H*.09);weaveCache={};place()}
+addEventListener("resize",resize);
+
+async function begin(i){initAudio();await ac.resume();setupLevel(i);t0=ac.currentTime+.5;nextK=0;startRev=1;set("play")}
+function schedule(){
+  if(!ac||!["play","open","bloom","done"].includes(G.state))return;
+  while(t0+nextK*sd<ac.currentTime+.14){
+    const k=nextK++,t=t0+k*sd,s=k%N,C=cloths[li],doneR=G.state==="play"?ring:C.length;
+    if(t<ac.currentTime-.05)continue;
+    if(s===0)drone(t,N*sd,1+doneR*.25);
+    if(s%4===2)play("tak",0,t,.16+.12*doneR);
+    if(k<N&&s%4===0)play("tak",0,t,.7);
+    C.forEach((m,ri)=>m.forEach(x=>{if(x.on&&x.s===s&&k>=x.from)play(L().rings[ri].v,x.n,t,ri===ring&&G.state==="play"?.8:.62)}));
+    if(L().echo&&G.state==="play"&&isCall(k)&&k>=N)C[ring].forEach(x=>{if(!x.on&&x.s===s){play(L().rings[ring].v,x.n,t,.9);x.hint=t}});
+  }
+}
+const isCall=k=>{const v=Math.floor(k/N)-startRev;return v>=0&&v%2===0};
+function sew(x,ri,e,p){x.on=true;x.at=performance.now();x.from=Math.round(p)+1;x.lean=Math.max(-1,Math.min(1,e/.13));play(L().rings[ri].v,x.n,ac.currentTime);hits++;if(Math.abs(e)<.065){clean++;}fx.push({x,ri,t:performance.now(),ok:Math.abs(e)<.065})}
+function hit(){
+  if(G.state==="open"){if(!openMark.on&&phase()>waitRev*N-N+.5){const x=openMark,p=phase(),k=x.s+N*Math.round((p-x.s)/N);if(Math.abs(p-k)*sd<.17){sewedLast=true;sew(x,3,(p-k)*sd,p);setTimeout(()=>finish(),2600)}}return}
+  if(G.state!=="play")return;
+  const p=phase();if(p<N-1)return;
+  let best=null,be=9;for(const x of cloths[li][ring])if(!x.on){const k=x.s+N*Math.round((p-x.s)/N),e=(p-k)*sd;if(Math.abs(e)<Math.abs(be)){be=e;best=x}}
+  if(best&&Math.abs(be)<.155){sew(best,ring,be,p);thread=Math.min(1,thread+.02);
+    if(cloths[li][ring].every(x=>x.on))ringDone(p)}
+  else{misses++;thread-=.11;err=performance.now();play("thud",0,ac.currentTime);
+    if(thread<=0){knots++;thread=1;play("snap",0,ac.currentTime);cloths[li][ring].forEach(x=>x.on=false);fx.push({knot:1,t:performance.now()});startRev=Math.floor(p/N)+1}}
+}
+function ringDone(p){
+  const C=cloths[li];
+  if(ring<C.length-1){ring++;startRev=Math.floor(p/N)+1;return}
+  if(L().last){ // the choice: one pencil shape is left
+    openMark={s:10,n:12,i:2,on:false,at:0,from:0,lean:0};C[3].push(openMark);waitRev=Math.floor(p/N)+3;set("open");return}
+  waitRev=Math.floor(p/N)+2;set("bloom")
+}
+function finish(){if(G.state==="done"||G.state==="end")return;total.h+=hits+misses;total.c+=clean;total.k+=knots;set("done")}
+function pause(){if(!["play","open","bloom"].includes(G.state))return;G.was=G.state;ac.suspend();set("paused")}
+async function act(){
+  const s=G.state;
+  if(s==="title"){total={h:0,c:0,k:0};sewedLast=false;await begin(0)}
+  else if(s==="paused"){await ac.resume();set(G.was)}
+  else if(s==="done"){if(li<4)await begin(li+1);else set("end")}
+  else if(s==="end"){cloths=[];total={h:0,c:0,k:0};sewedLast=false;await begin(0)}
+}
+$("act").onclick=act;$("pause").onclick=pause;
+$("mute").onclick=()=>{muted=!muted;$("mute").setAttribute("aria-pressed",muted);$("mute").textContent=muted?"Sound on":"Mute";if(ac)out.gain.setTargetAtTime(muted?0:.8,ac.currentTime,.02)};
+$("save").onclick=()=>{const a=document.createElement("a");a.download="my-suzani.png";a.href=panel(1800).toDataURL("image/png");a.click()};
+cv.addEventListener("pointerdown",e=>{e.preventDefault();hit()});
+addEventListener("keydown",e=>{if(e.repeat)return;if(e.code==="Escape")pause();else if(e.code==="Space"||e.code==="Enter"){if(e.target.tagName==="BUTTON"&&!["play","open"].includes(G.state))return;e.preventDefault();if(["play","open","bloom"].includes(G.state))hit();else act()}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&!DEMO)pause()});
+setInterval(schedule,25);
+
+/* ---------- drawing ---------- */
+function vine(c,r,col,col2,lw,p=1){ // chain stitch circle
+  const n=Math.round(r*TAU/(lw*3.2));c.lineCap="round";for(let i=0;i<n*p;i++){const a=TAU*i/n-Math.PI/2,b=a+TAU/n*.86;c.strokeStyle=i%6===5?col2:col;c.lineWidth=lw;c.beginPath();c.moveTo(Math.cos(a)*r,Math.sin(a)*(r+(i%2?.6:-.6)));c.lineTo(Math.cos(b)*r,Math.sin(b)*r);c.stroke()}}
+function core(c,l,r){const n=48;c.lineCap="round";for(const [o,i,col] of [[1,.62,l.rings[1].a],[.66,.34,l.rings[0].a],[.36,.04,l.rings[1].b]])for(let j=0;j<n;j++){const a=TAU*j/n,w=1+.09*Math.cos(a*8);c.strokeStyle=shade(col,.86+((j*37)%10)/34);c.lineWidth=r*.075;c.beginPath();c.moveTo(Math.cos(a)*r*o*w,Math.sin(a)*r*o*w);c.lineTo(Math.cos(a+.08)*r*i,Math.sin(a+.08)*r*i);c.stroke()}}
+const eff=()=>G.state==="paused"?G.was:G.state;
+function drawCloth(c,idx,rad,live){
+  const l=LV[idx],C=cloths[idx],n=l.rings.length,T=performance.now(),save=R;R=rad;const ms=motifSize(n),ph=live&&ac?phase():0;
+  core(c,l,rad*.17);
+  l.rings.forEach((r,ri)=>{
+    const rr=ringR(ri,n),full=C&&C[ri]&&C[ri].every(x=>x.on||x===openMark),act=live&&eff()==="play"&&ri===ring,fut=live&&eff()==="play"&&ri>ring;
+    c.globalAlpha=fut?.35:1;
+    if(!live||full){vine(c,rr+ms*.62,r.a,r.b,Math.max(1.4,rad*.009));
+      const leaf=l.rings[(ri+1)%n],used=new Set(r.s);if(C&&C[ri].includes(openMark))used.add(openMark.s);c.lineCap="round";
+      for(let q=0;q<N;q++){if(used.has(q))continue;const a=TAU*q/N*(l.flip&&ri%2?-1:1)-Math.PI/2;c.save();c.translate(Math.cos(a)*rr,Math.sin(a)*rr);c.rotate(a+Math.PI/2);const z=Math.min(1,rr*TAU/N/ms*1.35);c.scale(z,z);c.lineWidth=ms*.05;
+        for(const sd2 of[-1,1])for(let i=0;i<9;i++){const u=i/8,w=Math.sin(Math.PI*u)*ms*.1+ms*.01,x=sd2*(ms*.05+u*ms*.24),y=ms*.12-u*ms*.3;c.strokeStyle=shade(leaf.a,.86+(i%3)*.1);c.beginPath();c.moveTo(x-sd2*w*.5,y-w);c.lineTo(x+sd2*w*.5,y+w);c.stroke()}
+        c.strokeStyle=shade(r.b,.95);c.beginPath();c.moveTo(0,ms*.3);c.lineTo(0,-ms*.12);c.stroke();c.restore()}}
+    else{c.strokeStyle=l.chalk;c.lineWidth=act?1.8:1;c.setLineDash([5,6]);c.beginPath();c.arc(0,0,rr+ms*.62,0,TAU);c.stroke();c.setLineDash([])}
+    if(C)C[ri].forEach(x=>{
+      const a=TAU*x.s/N*(l.flip&&ri%2?-1:1)-Math.PI/2;c.save();c.translate(Math.cos(a)*rr,Math.sin(a)*rr);c.rotate(a+Math.PI/2);
+      if(x.on){
+        const age=live?(T-x.at)/420:9;let z=1;
+        if(live&&!CALM){const q=((ph-x.s)%N+N)%N;z=1+.13*Math.exp(-q*1.5)}
+        c.rotate(x.lean*.3);c.scale(z,z);
+        if(age<1)motif(c,r.k,x.i,ms,r.a,r.b,Math.max(.05,age));else{const s=sprite(r,x.i,ms*(live?D:1));const px=s.width/(live?D:1);c.drawImage(s,-px/2,-px/2,px,px)}
+      }else if(!fut){
+        const hint=l.echo&&live&&eff()==="play",h=x.hint?Math.max(0,1-(now()-x.hint)/.5):0;
+        if(!hint||h>0){c.strokeStyle=hint?l.hand:l.chalk;c.globalAlpha=hint?h:1;c.lineWidth=act||x===openMark?2.4:1.2;outline(c,r.k,ms*(hint?1+.2*h:1));
+          if(act||x===openMark){const q=((x.s-ph)%N+N)%N;if(q<3&&!hint){c.globalAlpha=1-q/3;c.strokeStyle=l.hand;c.lineWidth=3;outline(c,r.k,ms*(1+q*.13))}}}
+      }
+      c.restore()});
+    c.globalAlpha=1;
+  });
+  R=save;
+}
+function needle(){
+  const ri=eff()==="play"?ring:L().rings.length-1,n=L().rings.length,rr=ringR(ri,n),a=TAU*phase()/N*dir(ri)-Math.PI/2,d=dir(ri),col=L().hand;
+  // thread trailing behind the needle
+  g.lineCap="round";const tail=1.5*Math.max(.12,thread);for(let i=0;i<26;i++){const u=i/26,b=a-d*u*tail,b2=a-d*(u+1/26)*tail,w=CALM?0:Math.sin(u*9+phase()*2)*R*.012*u;g.strokeStyle=L().rings[ri].a;g.globalAlpha=(1-u)*.95;g.lineWidth=R*.011;g.beginPath();g.moveTo(Math.cos(b)*(rr+w),Math.sin(b)*(rr+w));g.lineTo(Math.cos(b2)*(rr+w),Math.sin(b2)*(rr+w));g.stroke()}
+  g.globalAlpha=1;g.save();g.rotate(a);const len=motifSize(n)*.72,sx=performance.now()-err<160&&!CALM?Math.sin(performance.now()*.12)*4:0;g.translate(rr+sx,0);
+  g.shadowColor="rgba(0,0,0,.4)";g.shadowBlur=6;g.shadowOffsetY=3;g.fillStyle="#e9eef2";g.beginPath();g.moveTo(-len,0);g.quadraticCurveTo(0,-R*.016,len*.9,-R*.011);g.quadraticCurveTo(len*1.06,0,len*.9,R*.011);g.quadraticCurveTo(0,R*.016,-len,0);g.fill();g.shadowColor="transparent";
+  g.strokeStyle="#55606b";g.lineWidth=1.4;g.beginPath();g.moveTo(len*.68,0);g.lineTo(len*.9,0);g.stroke();g.restore()
+}
+function text(lines,x,y,size,col,al="left",wt="400",lh=1.28){g.font=`${wt} ${size}px "Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif`;g.fillStyle=col;g.textAlign=al;g.textBaseline="alphabetic";lines.forEach((s,i)=>g.fillText(s,x,y+i*size*lh));return y+lines.length*size*lh}
+function wrap(s,size,max){g.font=`400 ${size}px "Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif`;const o=[];let c="";for(const w of s.split(" ")){if(g.measureText(c+" "+w).width>max&&c){o.push(c);c=w}else c=c?c+" "+w:w}o.push(c);return o}
+function panel(w){ // all five cloths sewn together
+  const h=Math.round(w*.62),s=document.createElement("canvas");s.width=w;s.height=h;const c=s.getContext("2d"),big=h*.5;
+  const cell=(i,x,y,cw,ch,r)=>{c.save();c.beginPath();c.rect(x,y,cw,ch);c.clip();c.fillStyle=weave(LV[i].ground);c.fillRect(x,y,cw,ch);c.translate(x+cw/2,y+ch/2);drawCloth(c,i,r,false);c.restore()};
+  const sw=(w-h)/2;cell(0,0,0,sw,h/2,Math.min(sw,h/2)*.47);cell(1,0,h/2,sw,h/2,Math.min(sw,h/2)*.47);cell(2,w-sw,0,sw,h/2,Math.min(sw,h/2)*.47);cell(3,w-sw,h/2,sw,h/2,Math.min(sw,h/2)*.47);cell(4,sw,0,h,h,h*.47);
+  c.lineWidth=w*.004;c.lineCap="round";const seam=(x1,y1,x2,y2)=>{const n=Math.round(Math.hypot(x2-x1,y2-y1)/(w*.012));for(let i=0;i<n;i++){const t=(i+.5)/n,x=x1+(x2-x1)*t,y=y1+(y2-y1)*t,v=x1===x2;c.strokeStyle=i%2?"#ffd25e":"#fdeccb";c.beginPath();c.moveTo(x-(v?w*.006:0),y-(v?0:w*.006));c.lineTo(x+(v?w*.006:w*.003),y+(v?w*.003:w*.006));c.stroke()}};
+  seam(sw,0,sw,h);seam(w-sw,0,w-sw,h);seam(0,h/2,sw,h/2);seam(w-sw,h/2,w,h/2);return s}
+let endImg=null,endKey="";
+function frame(){
+  requestAnimationFrame(frame);
+  const s=G.state,T=performance.now(),age=(T-since)/1000;g.setTransform(D,0,0,D,0,0);
+  const l=s==="title"||s==="end"?LV[4]:L();g.fillStyle=weave(l.ground);g.fillRect(0,0,W,H);
+  const tx=wide?W*.065:W*.07,tw=wide?Math.min(CX-R-tx-24,W*.34):W*.86,ty=wide?H*.5-Math.min(H*.2,170):CY+R+Math.max(34,H*.045),big=Math.min(wide?H*.105:W*.104,wide?tw*.19:60),mid=Math.max(16,Math.min(26,wide?tw*.066:W*.05));
+  if(s==="end"){
+    const w=Math.min(W*.9,H*.62/.62),key=[W,H,sewedLast].join();if(endKey!==key){endImg=panel(Math.round(w*D));endKey=key}
+    const h=w*.62,y=Math.max(66,H*.09);g.save();g.shadowColor="rgba(0,0,0,.5)";g.shadowBlur=30;g.shadowOffsetY=12;g.drawImage(endImg,(W-w)/2,y,w,h);g.restore();
+    const acc=total.h?Math.round(total.c/total.h*100):0,b=$("act"),v=$("save"),bw=b.offsetWidth+v.offsetWidth+10,by=Math.min(H-66,y+h+Math.max(96,mid*4.6));b.style.left=(W-bw)/2+"px";v.style.left=(W-bw)/2+b.offsetWidth+10+"px";b.style.top=v.style.top=by+"px";
+    text([sewedLast?"Finished. She would have found a new place to start.":"Unfinished, on purpose. The work goes on."],W/2,y+h+mid*2,Math.min(mid*1.15,W*.042),"#fdeccb","center");
+    text([`${acc}% sewn on the beat. ${total.k?total.k+(total.k>1?" knots":" knot")+" on the back.":"No knots."}`],W/2,y+h+mid*3.4,mid*.8,"#cda9c9","center");return}
+  endKey="";
+  g.save();g.translate(CX,CY);
+  if(s==="title"){if(!cloths.demo){const k=li;for(let i=4;i<5;i++){li=i;setupLevel(i);cloths[i].forEach((m,ri)=>m.forEach((x,j)=>{x.on=ri<3||j<4;x.lean=((j*7+ri*3)%5-2)*.12}))}li=k;cloths.demo=1}
+    if(!CALM)g.rotate(T*.00002);drawCloth(g,4,R,false)}
+  else{drawCloth(g,li,R,true);if(["play","open"].includes(s)||(s==="paused"&&G.was!=="bloom"))needle();
+    fx=fx.filter(f=>T-f.t<700);for(const f of fx){const u=(T-f.t)/700;if(f.knot)continue;const rr=ringR(f.ri,L().rings.length),a=TAU*f.x.s/N*dir(f.ri)-Math.PI/2;if(f.ok){g.globalAlpha=1-u;g.strokeStyle=l.hand;g.lineWidth=2.5;for(let i=0;i<8;i++){const b=TAU*i/8,m=motifSize(L().rings.length),r1=m*(.55+u*.3),r2=m*(.62+u*.5);g.beginPath();g.moveTo(Math.cos(a)*rr+Math.cos(b)*r1,Math.sin(a)*rr+Math.sin(b)*r1);g.lineTo(Math.cos(a)*rr+Math.cos(b)*r2,Math.sin(a)*rr+Math.sin(b)*r2);g.stroke()}g.globalAlpha=1}}}
+  g.restore();
+  if(s==="title"){let y=text(wide?["The Open","Stitch"]:["The Open Stitch"],tx,ty+big*.4,big,"#fdeccb","left","600",1.05);text(wrap("A rhythm game about an unfinished suzani, the wedding embroidery of Uzbekistan. Sew on the beat and the cloth learns to sing.",mid,tw),tx,y+mid*.6,mid,"#e6cbe2");return}
+  let y=text([l.uz],tx,ty,big,l.ink,"left","600");y=text([l.en],tx,y-big*.42,mid,l.ink);y+=mid*.9;
+  if(s==="paused"){text(["Paused."],tx,y,mid,l.ink);return}
+  if(s==="play"){
+    const p=phase(),story=p<N*1.1&&ring===0;
+    if(story)y=text(l.intro,tx,y,mid,l.ink);
+    const call=l.echo&&p>=N,how=p<N?l.how:call?(isCall(Math.floor(p))?"Listen.":Math.floor(p/N)<startRev?"Ready.":"Answer."):ring===0?l.how:"";
+    if(how)text(wrap(how,call?mid*1.4:mid,tw),tx,y+(story?mid*.8:0),call?mid*1.4:mid,l.hand,"left","600");
+    const k=fx.find(f=>f.knot);if(k)text(["The thread snapped. Tie a knot, go again."],tx,wide?H*.5+mid*7:H-30,mid*.9,l.ink);
+    // spool: how much thread is left
+    const sy=wide?H*.5+Math.min(H*.25,200):H-58,sw=Math.min(tw,240);text(["Thread"],tx,sy-14,mid*.72,l.ink);g.lineCap="round";g.strokeStyle=l.chalk;g.lineWidth=3;g.setLineDash([2,8]);g.beginPath();g.moveTo(tx,sy);g.lineTo(tx+sw,sy);g.stroke();g.setLineDash([]);g.strokeStyle=thread<.35?l.hand:l.rings[ring].a;g.lineWidth=7;g.beginPath();g.moveTo(tx,sy);g.lineTo(tx+sw*Math.max(.02,thread),sy);g.stroke();
+  }else if(s==="open"){text(["One shape is left.","","The old makers left a stitch open,","so the work would go on.","","Sew it. Or let it pass."],tx,y,mid,l.ink);if(!openMark.on&&phase()>waitRev*N)finish()}
+  else if(s==="bloom"){text(l.done,tx,y,mid,l.ink);if(phase()>waitRev*N)finish()}
+  else if(s==="done"){const acc=hits+misses?Math.round(clean/(hits+misses)*100):0;y=li<4?text(l.done,tx,y,mid,l.ink):text(sewedLast?["You closed it.","It is a whole sun now."]:["You left it open.","Someone will sit down here one day."],tx,y,mid,l.ink);text([`${acc}% on the beat`+(knots?`, ${knots} ${knots>1?"knots":"knot"}`:"")],tx,y+mid*.6,mid*.85,l.ink)}
+}
+/* demo player: used only to film the gameplay video (?demo) */
+if(DEMO){let last=-1;const r=rng(21);let off=0;setInterval(()=>{const s=G.state;if(s==="title"&&performance.now()>3500)act();else if(s==="done"&&performance.now()-since>3200)act();else if(s==="play"){const p=phase();for(const x of cloths[li][ring])if(!x.on){const k=x.s+N*Math.round((p-x.s)/N);if(k<N||k===last||k<startRev*N)continue;if(L().echo&&isCall(k))continue;if(p>=k+off){last=k;off=(r()-.5)*.24;hit();break}}}},6)}
+resize();ui();frame();
+</script>
+</body>
+</html>
